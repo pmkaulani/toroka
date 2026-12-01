@@ -62,10 +62,12 @@ services:
       TOROKA_VAULT_ENV: production
       TOROKA_VAULT_DATABASE_URL_FILE: /run/secrets/vault_database_url
       TOROKA_VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
+      TOROKA_VAULT_APPROVAL_KEY_FILE: /run/secrets/vault_approval_key
 
     secrets:
       - vault_database_url
       - vault_service_token
+      - vault_approval_key
 
     depends_on:
       vault-db:
@@ -88,6 +90,7 @@ services:
       TOROKA_ENT_DATABASE_URL_FILE: /run/secrets/enterprise_database_url
       TOROKA_ENT_VAULT_SERVICE_URL: http://identity-vault:8200
       TOROKA_ENT_VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
+      TOROKA_VAULT_APPROVAL_KEY_FILE: /run/secrets/vault_approval_key
       # Signed audit checkpoints are mandatory in staging/production. A Docker volume is NOT write-once:
       # in a real deployment mount WORM / object-lock storage here, or ship the checkpoints off-host, and keep
       # the signing key in a KMS/HSM-backed secret rather than on the same host as the database.
@@ -100,6 +103,7 @@ services:
     secrets:
       - enterprise_database_url
       - vault_service_token
+      - vault_approval_key
       - audit_checkpoint_key
 
     depends_on:
@@ -152,3 +156,6 @@ secrets:
 
   vault_service_token:
     file: ./secrets/vault_service_token.txt
+
+  vault_approval_key:
+    file: ./secrets/vault_approval_key.txt

@@ -30,6 +30,8 @@ def test_config_from_env_custom(monkeypatch):
     monkeypatch.setenv("TOROKA_ENT_EXPECTED_SCHEMA_REVISION", "002_case_closure_proposals")
     monkeypatch.setenv("TOROKA_ENT_AUDIT_CHECKPOINT_DIR", "/tmp/toroka-test-checkpoints")
     monkeypatch.setenv("TOROKA_ENT_AUDIT_CHECKPOINT_KEY", "k" * 32)
+    monkeypatch.setenv("TOROKA_VAULT_APPROVAL_KEY", "a" * 32)
+    monkeypatch.setenv("TOROKA_ENT_VAULT_SERVICE_TOKEN", "v" * 32)
     monkeypatch.delenv("TOROKA_ENT_VAULT_KEY", raising=False)
 
     cfg = EnterpriseSettings.from_env()

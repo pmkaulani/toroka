@@ -22,7 +22,8 @@ def test_checkpoints_are_mandatory_outside_development(env):
 
 
 def test_staging_with_valid_checkpoint_settings_validates():
-    EnterpriseSettings(environment="staging", audit_checkpoint_dir="/tmp/c", audit_checkpoint_hmac_key="k" * 32, **OIDC).validate()
+    EnterpriseSettings(environment="staging", audit_checkpoint_dir="/tmp/c", audit_checkpoint_hmac_key="k" * 32,
+                       vault_approval_key="a" * 32, **OIDC).validate()
 
 
 def test_development_does_not_need_checkpoints():

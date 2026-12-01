@@ -59,6 +59,7 @@ class EnterpriseSettings:
     cors_allowed_origins: tuple[str, ...] = ()
     vault_service_url: str = ""
     vault_service_token: str = ""
+    vault_approval_key: str = ""   # signs reveal grants; must match the vault's TOROKA_VAULT_APPROVAL_KEY and differ from the token
     expected_schema_revision: str = ""
     audit_checkpoint_dir: str = ""
     audit_checkpoint_hmac_key: str = ""
@@ -101,6 +102,7 @@ class EnterpriseSettings:
             cors_allowed_origins=cors_origins,
             vault_service_url=read_setting("TOROKA_ENT_VAULT_SERVICE_URL", ""),
             vault_service_token=read_setting("TOROKA_ENT_VAULT_SERVICE_TOKEN", ""),
+            vault_approval_key=read_setting("TOROKA_VAULT_APPROVAL_KEY", ""),
             expected_schema_revision=read_setting("TOROKA_ENT_EXPECTED_SCHEMA_REVISION", ""),
             audit_checkpoint_dir=read_setting("TOROKA_ENT_AUDIT_CHECKPOINT_DIR", ""),
             audit_checkpoint_hmac_key=read_setting("TOROKA_ENT_AUDIT_CHECKPOINT_KEY", ""),
@@ -162,6 +164,13 @@ class EnterpriseSettings:
             op_url = make_url(self.database_url)
             if op_url.get_backend_name() != "postgresql":
                 raise RuntimeError("Production Enterprise persistence requires PostgreSQL")
+        if self.environment in ("production", "staging"):
+            if self.environment == "production" and not self.vault_service_token:
+                raise RuntimeError("Production requires TOROKA_ENT_VAULT_SERVICE_TOKEN for the internal Identity Vault")
+            if len(self.vault_approval_key.encode("utf-8")) < 32:
+                raise RuntimeError("Staging/production requires TOROKA_VAULT_APPROVAL_KEY (at least 32 bytes) to sign reveal grants")
+            if self.vault_approval_key == self.vault_service_token:
+                raise RuntimeError("TOROKA_VAULT_APPROVAL_KEY must differ from the vault service token")
         if self.auth_mode not in {"oidc", "development"}:
             raise ValueError("Unsupported authentication mode")
         if self.auth_mode == "oidc":

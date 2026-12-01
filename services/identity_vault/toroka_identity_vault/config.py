@@ -30,6 +30,7 @@ class VaultSettings:
     vault_key: str = ""
     vault_key_version: str = "v1"
     master_kek: str = ""
+    approval_key: str = ""   # signs/verifies reveal grants; must differ from service_token
     host: str = "0.0.0.0"
     port: int = 8200
 
@@ -44,6 +45,7 @@ class VaultSettings:
             vault_key=read_setting("TOROKA_VAULT_KEY", ""),
             vault_key_version=os.getenv("TOROKA_VAULT_KEY_VERSION", "v1"),
             master_kek=read_setting("TOROKA_VAULT_MASTER_KEK", ""),
+            approval_key=read_setting("TOROKA_VAULT_APPROVAL_KEY", ""),
             host=os.getenv("TOROKA_VAULT_HOST", "0.0.0.0"),
             port=int(os.getenv("TOROKA_VAULT_PORT", "8200")),
         )
@@ -52,7 +54,7 @@ class VaultSettings:
         if self.environment not in {"development", "test", "staging", "production"}:
             raise ValueError(f"Unsupported Vault environment: {self.environment}")
 
-        if self.environment == "production":
+        if self.environment in ("production", "staging"):
             url = make_url(self.database_url)
             if url.get_backend_name() != "postgresql":
                 raise RuntimeError("Production Identity Vault requires PostgreSQL")
@@ -64,3 +66,7 @@ class VaultSettings:
                 raise RuntimeError("Production Identity Vault requires a configured KMS key ID")
             if not self.master_kek or len(self.master_kek.encode("utf-8")) < 32:
                 raise RuntimeError("Production Identity Vault requires durable KMS master key material (at least 32 bytes). Ephemeral LocalKMS keys are refused in production.")
+            if len(self.approval_key.encode("utf-8")) < 32:
+                raise RuntimeError("Staging/production Identity Vault requires TOROKA_VAULT_APPROVAL_KEY (at least 32 bytes) to verify reveal grants")
+            if self.approval_key == self.service_token:
+                raise RuntimeError("TOROKA_VAULT_APPROVAL_KEY must differ from the internal service token")

@@ -14,4 +14,5 @@ echo "postgresql+psycopg://toroka_ent:test_ent_db_secret_pass@enterprise-db:5432
 echo "postgresql+psycopg://toroka_vault:test_vault_db_secret_pass@vault-db:5432/toroka_vault" > secrets/vault_database_url.txt
 echo "toroka_super_secure_vault_service_token_32chars_min" > secrets/vault_service_token.txt
 openssl rand -base64 48 > secrets/audit_checkpoint_key.txt   # audit checkpoint HMAC key (>= 32 bytes), required in staging/production
+openssl rand -base64 48 > secrets/vault_approval_key.txt   # signs reveal grants (>= 32 bytes); must differ from vault_service_token
 ```

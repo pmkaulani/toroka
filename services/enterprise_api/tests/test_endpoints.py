@@ -90,6 +90,8 @@ def test_23_production_disables_documentation_routes():
         environment="production",
         audit_checkpoint_dir="/tmp/toroka-test-checkpoints",
         audit_checkpoint_hmac_key="k" * 32,
+        vault_approval_key="a" * 32,
+        vault_service_token="v" * 32,
         auth_mode="oidc",
         oidc_issuer="https://idp.bank.local",
         oidc_audience="toroka-enterprise",
