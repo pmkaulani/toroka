@@ -60,16 +60,69 @@ See [`docs/MARKETPLACE_INVESTIGATIONS.md`](docs/MARKETPLACE_INVESTIGATIONS.md) f
 
 For module-level reference, see [`packages/enterprise/README.md`](packages/enterprise/README.md) and [`services/enterprise_api/README.md`](services/enterprise_api/README.md).
 
-### Capabilities
+### Enterprise Core Capabilities
 - **Canonical Data Contract v2.0.0 & Detector Readiness:** Defines 9 canonical bank feeds (`audit_log`, `system_accounts`, `portfolio`, `service_requests`, `instructions`, `payments`, `customers`, `postings`, `hr_roster`), evaluates per-detector readiness (`READY`, `DEGRADED`, `CHECK`, `BLIND`), tracks absent fields explicitly, and uses `Decimal` integer minor currency units.
 - **RBAC Casework & Dual-Approval Identity Reveal:** Roles (`investigator`, `authoriser`, `auditor`, `data_steward`, `system_administrator`) partitioned by `installation_id`. Plaintext staff/customer identities remain sealed in the Identity Vault; identity reveals are **case-scoped**, require a written reason and separate `authoriser` approval (self-approval blocked), expire after 24h, and consume atomically via compare-and-set guards. All denials are audited under the case's installation.
 - **Tamper-Evident Audit Chain & Write-Once Checkpoints:** Append-only hash-chained `AuditLog` (with optional HMAC signing) plus runtime checkpoint endpoints (`POST /api/enterprise/v1/audit/checkpoints`, `GET .../checkpoints`, `POST .../checkpoints/verify`). `DirectoryImmutableCheckpointStore` uses exclusive `os.link()` publishing to prevent silent POSIX overwrites. Required in `staging` and `production` via `TOROKA_ENT_AUDIT_CHECKPOINT_DIR` and `TOROKA_ENT_AUDIT_CHECKPOINT_KEY` (>= 32 bytes).
-- **Banking Integrations & Real-Time Controls (`packages/enterprise/toroka_enterprise/integrations/` & `governance/`):**
-  - Hardened ISO 20022 XML parsing (`defusedxml`), Confirmation of Payee (`cop.py`), and `sic5_parallel.py` parallel clearing.
-  - Federated Mule Directory (fail-closed salt validation across `TOROKA_ENV`, `ENVIRONMENT`, `TOROKA_ENT_ENV`), Mule Cascade Tracing, Golden Hour intake, Precautionary Holds, MED2 Clawbacks, and Telecom Scam Signals.
-  - Graduated account controls: Money Lock, SIM-binding checks, Customer Kill Switches, Designated Safe Accounts, ATM Delayed Withdrawals, Scameter Shield, and SRF Liability workflows.
-- **Intelligence, Attack Reconstruction & Governance:** Behavioral baselines with baseline-poisoning protection, attack path reconstruction, competing scenarios & counterfactuals, contradiction detection, institutional memory, AI copilot, champion-challenger quantitative model risk, evidence passports, and forensic dossiers.
 - **Enterprise Workbench (`apps/enterprise-workbench`):** React + TypeScript + Vite SPA built into the Enterprise API container and mounted at `/workbench`.
+
+---
+
+### Inside `packages/enterprise` (`toroka_enterprise`)
+
+`packages/enterprise` is the core institutional library consumed by the Enterprise CLI (`python -m toroka_enterprise` / `toroka-verify`) and wrapped with OIDC, PostgreSQL persistence, and Vault isolation by `services/enterprise_api`. Rather than shipping vendor-specific core-banking code, it pairs declarative mapping with five domain layers:
+
+```text
+  Bank Exports / Streams (CSV, JSONL, REST, DB Views, HMAC Webhooks, ISO 20022 XML)
+         │
+         ▼
+  [1. Core Contract, Pseudonymisation & Insider Engine]  (data_contract, mapping, ingest, pseudonym, scan)
+         │
+         ├──► [2. integrations/]   Real-time clearing (pacs.008/002, CoP, SIC5), Federated Mule, Holds, MED2
+         ├──► [3. intelligence/]   MAD Baselines, Graph Motifs, Attack Reconstruction, Memory, Hardened Copilot
+         ├──► [4. investigation/]  Scoped tokens, Money-Flow Reconstruction, Rules, Dual-Signed Referral Packs
+         └──► [5. governance/]     PKI/HSM Proofs, Evidence Passports, Section 106B Dossiers, Model Risk, Kill Switch
+```
+
+#### 1. Core Ingestion, Insider Detectors & Casework (top-level modules)
+- **Data Contract, Mapping & Readiness (`data_contract.py`, `mapping.py`, `discover.py`, `ingest.py`, `schema.py`, `coverage.py`):**
+  - Central registry (`DETECTOR_DEPENDENCIES`) defines canonical fields, PII classifications, and deterministic `contract_fingerprint()` hashes (contract v2.0.0).
+  - TOML mapping (`load_mapping`, `read_mapped`) and draft schema suggester (`suggest_mapping`) translate arbitrary vendor exports without per-bank code; unmapped action/GL codes and absent optional columns (`DataQuality.absent_fields`) cause dependent checks to stand down or report `DEGRADED`/`BLIND` instead of inferring guilt.
+- **Keyed Pseudonymisation (`pseudonym.py`):**
+  - `Pseudonymiser.ref()` applies Unicode `casefold()` before keyed HMAC-SHA256 so staff, system accounts, and customer IDs never enter detection logic or logs in clear; `Pseudonymiser.legacy_ref()` preserves pre-casefold matching for data migration. NFKC normalisation is intentionally omitted ([ADR-001](docs/adr/001-pseudonym-nfkc-normalisation.md)).
+- **Insider Scenario Engine & Reporting (`scenarios.py`, `profile.py`, `scan.py`, `report.py`, `manifest.py`, `replay.py`, `foreign.py`):**
+  - Eight evidence providers: `AccessJustification`, `BulkBrowsing`, `AuthChannelChange`, `AccountLifecycle` (dormant/deceased reactivation), `ChangeThenMoney` (debit-only correlation), suspense-posting integrity, payroll beneficiary integrity, and entitlement integrity.
+  - `INSIDER_PROFILE` enforces zero time decay and blocks single-rule shortcuts to critical severity.
+  - Every run records a verifiable manifest (`build_manifest`, `reproduce`, `result_digest`) and renders HTML-escaped single-file reports (`render_case`).
+- **Workspace, Audit & Offline Verification (`casework.py`, `audit.py`, `cli.py`, `cli_verify.py`):**
+  - Thread-safe (`RLock`) `CaseStore` with RBAC, case-scoped dual-approval reveal using SQL `UPDATE ... WHERE status=...` compare-and-set single-use guards, and mandatory disposition/alternative-explanations closing discipline.
+  - Hash-chained `AuditLog` with optional `hmac_key` verification (`VerifyResult`).
+  - `cli_verify.py` (`toroka-verify`) offline CLI independently validates exported Evidence Passports, Release Manifests, and Forensic Dossiers without touching the runtime database.
+
+#### 2. Bank Connectors, Real-Time Clearing & Interbank Controls (`integrations/`)
+- **Ingestion Connectors (`integrations/connectors/`):** Pluggable `BankFileConnector` (CSV/JSONL with SHA-256 hashing), `BankRestConnector`, `BankDatabaseConnector` (read-only approved reporting views), and `BankEventConnector` (HMAC webhook verification + replay protection), backed by SSRF guards (`SSRFProtectionError`), cursor leases, and idempotent batch ingestion (`ingestion.py`, `quality.py`, `models.py`).
+- **Real-Time Payment & Clearing Engines:**
+  - `iso20022.py`: `defusedxml`-hardened ISO 20022 `pacs.008` / `pacs.002` parser and Kenya real-time inflight payment risk evaluator.
+  - `cop.py`: `ConfirmationOfPayeeEngine` pre-flight recipient-name verification.
+  - `sic5_parallel.py`: parallel clearing orchestration (`SIC5ParallelClearingEngine`) splitting feed evaluation across independent latency budgets.
+  - `federated_mule.py`: hash-linked interbank mule directory (`FederatedMuleEngine`); `get_federation_salt()` fails closed if any of `TOROKA_ENV`, `ENVIRONMENT`, or `TOROKA_ENT_ENV` indicates non-dev/test.
+  - `golden_hour_intake.py`, `precautionary_hold.py` (clearing holds & statutory nighttime transfer limits), `med2_clawback.py` (5-layer cascading clawback tracing), and `telecom_signal.py` (active-call coercion & SIM-swap telemetry).
+
+#### 3. Behavioral Intelligence, Graph Motifs, Reconstruction & Copilot (`intelligence/`)
+- **Behavioral Baselines & Anomaly Detection (`baselines.py`, `baseline_guard.py`, `profiles.py`, `statistics.py`, `deviation.py`, `change_vector.py`, `behavioral_biometrics.py`):** Median Absolute Deviation (`calculate_deviation`) across rolling baseline windows, baseline-poisoning admission guards (`should_enter_baseline`), state-transition tracking (`transitions.py`), and Remote Access Trojan / session-biometric anomaly scoring (`BehavioralBiometricsEngine`).
+- **Correlation, Hypotheses & Attack Reconstruction (`rules.py`, `detection.py`, `hypotheses.py`, `contradictions.py`, `evidence_completeness.py`, `sources.py`, `attack_path.py`, `reconstruction_engine.py`, `scenarios.py`, `prioritization.py`):** Temporal correlation rules, source-reliability weighting, Evidence Debt calculation, contradiction detection, deterministic chronological attack reconstruction, competing counterfactual scenarios, and `mule_cascade.py` graph tracing.
+- **Network Graph & Cross-Bank Collaboration (`intelligence/network/`):** `EvidenceNetwork` + motif detectors (`detect_fan_patterns`, `detect_rapid_pass_through`, `detect_multi_hop_movement`, `detect_circular_movement`, `detect_common_beneficiaries`, `detect_shared_infrastructure`), risk-tiered entity resolution (`EntityResolutionEngine`), temporal graph diffs (`TemporalNetworkManager`), and governed indicator exchange (`CollaborativeIntelligenceGateway`).
+- **Institutional Memory & Strategy Simulation (`intelligence/memory/`, `intelligence/simulation/`):** Privacy-preserving `CaseFingerprint` similarity retrieval, governed `InstitutionalPattern` review lifecycle, automated control-weakness flagging, and counterfactual strategy replay (`replay_strategy`, `compare_strategies`).
+- **Security-Hardened AI Copilot (`intelligence/copilot/`):** Multi-layer anti-evasion (`strip_invisible_characters`, homoglyph normalization, Base64 smuggling scan, prompt-injection stripping), read-only `ReadOnlyToolRegistry`, strict quote grounding (`grounding.py`), and semantic number/polarity entailment verification (`semantic_grounding.py`).
+
+#### 4. Investigation Workflows & Referral Assembly (`investigation/`)
+- **Scoped Correlation & Custody (`tokens.py`, `evidence.py`, `rules.py`):** Generates `installation_id`-scoped entity correlation tokens (`make_installation_token`), verifies SHA-256 artifact integrity, and evaluates institution policy profiles.
+- **Money-Flow & Referrals (`money_flow.py`, `referral_pack.py`):** Builds bounded temporal money-flow graphs (`reconstruct_money_flow`) and assembles cryptographically signed referral packages (`ReferralPackBuilder`) requiring dual-approver sign-off.
+
+#### 5. Cryptographic Provenance, Model Risk & Statutory Defensive Controls (`governance/`)
+- **PKI, Passports & Court Admissibility (`pki.py`, `evidence_passport.py`, `evidence_resolver.py`, `forensic_dossier.py`):** `SignerTrustRegistry`, `HSMAsymmetricSigner`, Merkle inclusion proof verification, Evidence Passports binding artifacts to runs, and `ForensicDossier` assembly with custody logs and Kenya Section 106B electronic-records certificates.
+- **Model Risk & Deployment Control Plane (`registry.py`, `approval.py`, `validation.py`, `validation_executor.py`, `quantitative_risk.py`, `drift.py`, `champion_challenger.py`, `readiness.py`, `deployment.py`, `kill_switch.py`, `incidents.py`, `third_party.py`, `ai_evaluation.py`, `control_plane.py`):** Maker-checker component approval, trusted validation provenance digests, quantitative drift/fairness metrics (PSI, KS, Wasserstein, disparate impact), champion-challenger promotion gates, `ProductionReleaseManifest` verification, emergency `KillSwitch` suspension, and `GovernedAIProvider` compliance checks.
+- **Defensive Banking Controls (`money_lock.py`, `sim_binding.py`, `safe_accounts_and_limits.py`, `scameter_shield.py`, `srf_liability.py`):** Protected Money Lock vault partitions, cryptographic SIM/hardware binding assertions, designated safe accounts & delayed ATM cashouts, Scameter high-risk proxy waivers, and Shared Responsibility Framework liability waterfall adjudication + 24/7 customer kill switch.
 
 ---
 
