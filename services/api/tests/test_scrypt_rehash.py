@@ -11,6 +11,11 @@ import pytest
 
 from app.security import hash_password, needs_rehash, verify_password
 
+try:
+    from services.api.tests.conftest import Env
+except ImportError:  # pragma: no cover - same fallback the other API tests use
+    from conftest import Env
+
 
 # ---------------------------------------------------------------------------
 # Unit tests for needs_rehash
@@ -52,7 +57,6 @@ def test_verify_password_still_works_on_old_n():
 def test_login_rehashes_old_work_factor(tmp_path):
     """After a successful login the stored hash must use the current work factor."""
     from app import db as m
-    from conftest import Env
 
     env = Env(tmp_path)
     # Register user (creates hash with current n)

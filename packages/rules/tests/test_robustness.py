@@ -53,10 +53,11 @@ PATHOLOGICAL = {
 
 
 @pytest.mark.parametrize("name", list(PATHOLOGICAL))
-@pytest.mark.performance
 def test_pathological_inputs_finish_quickly(name):
+    # ReDoS regression guard, so it stays in the default run. Catastrophic backtracking takes seconds to forever,
+    # so a loose bound still catches it and does not flake on a loaded runner.
     t0 = time.perf_counter(); a = assess(PATHOLOGICAL[name][:5000]); dt = time.perf_counter() - t0
-    assert dt < 1.0, f"{name} took {dt:.2f}s"
+    assert dt < 5.0, f"{name} took {dt:.2f}s"
     assert a.label in set(Label)
 
 

@@ -1,32 +1,25 @@
-# Kubernetes CronJob: sign an audit checkpoint every 15 minutes.
+# Kubernetes CronJobs: sign an audit checkpoint every 15 minutes and verify the latest one 5 minutes later.
 #
 # Prerequisites
 # -------------
-# 1. The Enterprise API pods must be running and reachable on the in-cluster
-#    service `enterprise-api:8080`.
-# 2. A Kubernetes Secret named `toroka-ent-checkpoint-creds` must exist with
-#    two keys:
-#      checkpoint-api-token   – a bearer token accepted by the Enterprise API
-#                               (e.g. the OIDC service-account token or a
-#                               dedicated internal API key)
-#      checkpoint-verify-url  – the full URL of the checkpoint verify endpoint
-#                               (optional, only needed for the separate verify
-#                               job below)
-# 3. The checkpoint directory must be backed by WORM/object-lock storage or
-#    be copied off-host after each write.  A plain writable EmptyDir or
-#    hostPath volume is NOT sufficient for tamper evidence.
-#    Recommended: mount a GCS/S3 bucket with Object Lock via a sidecar FUSE
-#    mount, or write to a path that an off-host rsync/rclone DaemonSet
-#    immediately replicates.
+# 1. The Enterprise API is reachable in-cluster at http://enterprise-api:8080 (override with API_BASE below).
+# 2. A Secret `toroka-ent-checkpoint-creds` with the OAuth2 client-credentials client the jobs use:
+#      oidc-token-url      e.g. https://idp.example/oauth2/token
+#      oidc-client-id
+#      oidc-client-secret
+#    The Enterprise API accepts only short-lived OIDC JWTs, so a static token would expire. Each run fetches a fresh
+#    one. The client's token must map to the `auditor` role (TOROKA_ENT_ROLE_MAP_JSON / role claim).
+# 3. The API's checkpoint directory (TOROKA_ENT_AUDIT_CHECKPOINT_DIR) must be WORM / object-lock storage or be copied
+#    off-host straight after each write. A plain volume does not give tamper evidence.
 #
-# HMAC key rotation
-# -----------------
-# Rotate the HMAC key by:
-#   1. Writing the new key to the secret.
-#   2. Posting one checkpoint with the new key (all subsequent ones use it).
-#   3. Verifying the latest checkpoint succeeds.
-#   4. Keeping the old key in a secondary secret until all old checkpoints
-#      have been archived/verified.
+# Verification failure is reported by the API as HTTP 200 with {"valid": false}, so the verifier job checks the body;
+# `curl --fail` alone would let a tampered chain pass. Alert on failed Jobs (see docs/enterprise/audit-checkpoints.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: toroka-enterprise-audit-writer
+  namespace: toroka
+automountServiceAccountToken: false   # the jobs never talk to the Kubernetes API
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -37,10 +30,9 @@ metadata:
     app.kubernetes.io/name: toroka-enterprise
     app.kubernetes.io/component: audit
 spec:
-  # Every 15 minutes; use a jitter offset so it does not coincide with other
-  # scheduled tasks (1-minute resolution is the finest cron supports).
-  schedule: "3,18,33,48 * * * *"
-  concurrencyPolicy: Forbid          # never run two writers at the same time
+  schedule: "3,18,33,48 * * * *"      # every 15 minutes, offset from the top of the hour
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 5
   failedJobsHistoryLimit: 3
   jobTemplate:
@@ -54,6 +46,7 @@ spec:
         spec:
           restartPolicy: OnFailure
           serviceAccountName: toroka-enterprise-audit-writer
+          automountServiceAccountToken: false
           containers:
             - name: writer
               image: curlimages/curl:8.6.0
@@ -62,30 +55,31 @@ spec:
                 - -c
                 - |
                   set -eu
-                  TOKEN="$(cat /var/run/secrets/checkpoint/checkpoint-api-token)"
-                  RESPONSE=$(curl --silent --fail --show-error \
-                    --max-time 30 \
-                    -X POST \
-                    -H "Authorization: Bearer ${TOKEN}" \
-                    -H "Content-Type: application/json" \
-                    "http://enterprise-api:8080/api/enterprise/v1/audit/checkpoints")
-                  echo "Checkpoint created: ${RESPONSE}"
+                  API_BASE="${API_BASE:-http://enterprise-api:8080}"
+                  SECRET_DIR="${SECRET_DIR:-/var/run/secrets/checkpoint}"
+                  RESPONSE=$(curl --silent --fail --show-error --max-time 15 -X POST \
+                    --data-urlencode grant_type=client_credentials \
+                    --data-urlencode "client_id=$(cat "$SECRET_DIR/oidc-client-id")" \
+                    --data-urlencode "client_secret=$(cat "$SECRET_DIR/oidc-client-secret")" \
+                    "$(cat "$SECRET_DIR/oidc-token-url")")
+                  TOKEN=$(printf '%s' "$RESPONSE" | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')
+                  [ -n "$TOKEN" ] || { echo "ERROR: no access_token in IdP response" >&2; exit 1; }
+                  curl --silent --fail --show-error --max-time 30 -X POST \
+                    -H "Authorization: Bearer $TOKEN" \
+                    "$API_BASE/api/enterprise/v1/audit/checkpoints"
+                  echo
               volumeMounts:
                 - name: checkpoint-creds
                   mountPath: /var/run/secrets/checkpoint
                   readOnly: true
               resources:
-                requests:
-                  cpu: "10m"
-                  memory: "16Mi"
-                limits:
-                  cpu: "100m"
-                  memory: "64Mi"
+                requests: {cpu: "10m", memory: "16Mi"}
+                limits: {cpu: "100m", memory: "64Mi"}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 runAsNonRoot: true
-                runAsUser: 65534           # nobody
+                runAsUser: 65534
                 capabilities:
                   drop: ["ALL"]
           volumes:
@@ -93,8 +87,6 @@ spec:
               secret:
                 secretName: toroka-ent-checkpoint-creds
 ---
-# Optional: separate CronJob to verify the latest checkpoint.
-# Runs 5 minutes after each write so the filesystem has had time to flush.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -104,13 +96,14 @@ metadata:
     app.kubernetes.io/name: toroka-enterprise
     app.kubernetes.io/component: audit
 spec:
-  schedule: "8,23,38,53 * * * *"
+  schedule: "8,23,38,53 * * * *"      # 5 minutes after each write
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 5
-  failedJobsHistoryLimit: 10         # keep more failure history for incident review
+  failedJobsHistoryLimit: 10
   jobTemplate:
     spec:
-      backoffLimit: 0                # do NOT retry a verify failure – alert immediately
+      backoffLimit: 0                  # never retry a verification failure: alert immediately
       activeDeadlineSeconds: 60
       template:
         metadata:
@@ -119,6 +112,7 @@ spec:
         spec:
           restartPolicy: Never
           serviceAccountName: toroka-enterprise-audit-writer
+          automountServiceAccountToken: false
           containers:
             - name: verifier
               image: curlimages/curl:8.6.0
@@ -127,34 +121,28 @@ spec:
                 - -c
                 - |
                   set -eu
-                  TOKEN="$(cat /var/run/secrets/checkpoint/checkpoint-api-token)"
-                  # Retrieve the latest checkpoint ID from the list endpoint
-                  LATEST_ID=$(curl --silent --fail \
-                    --max-time 15 \
-                    -H "Authorization: Bearer ${TOKEN}" \
-                    "http://enterprise-api:8080/api/enterprise/v1/audit/checkpoints" \
-                    | grep -o '"checkpoint_id":"[^"]*"' | head -1 | cut -d'"' -f4)
-                  if [ -z "${LATEST_ID}" ]; then
-                    echo "ERROR: no checkpoint found" >&2
-                    exit 1
-                  fi
-                  curl --silent --fail --show-error \
-                    --max-time 15 \
-                    -X POST \
-                    -H "Authorization: Bearer ${TOKEN}" \
-                    "http://enterprise-api:8080/api/enterprise/v1/audit/checkpoints/${LATEST_ID}/verify"
-                  echo "Checkpoint ${LATEST_ID} verified OK"
+                  API_BASE="${API_BASE:-http://enterprise-api:8080}"
+                  SECRET_DIR="${SECRET_DIR:-/var/run/secrets/checkpoint}"
+                  RESPONSE=$(curl --silent --fail --show-error --max-time 15 -X POST \
+                    --data-urlencode grant_type=client_credentials \
+                    --data-urlencode "client_id=$(cat "$SECRET_DIR/oidc-client-id")" \
+                    --data-urlencode "client_secret=$(cat "$SECRET_DIR/oidc-client-secret")" \
+                    "$(cat "$SECRET_DIR/oidc-token-url")")
+                  TOKEN=$(printf '%s' "$RESPONSE" | sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')
+                  [ -n "$TOKEN" ] || { echo "ERROR: no access_token in IdP response" >&2; exit 1; }
+                  # No body: the API verifies the latest stored checkpoint against the database.
+                  RESULT=$(curl --silent --fail --show-error --max-time 30 -X POST \
+                    -H "Authorization: Bearer $TOKEN" \
+                    "$API_BASE/api/enterprise/v1/audit/checkpoints/verify")
+                  echo "$RESULT"
+                  printf '%s' "$RESULT" | grep -q '"valid" *: *true' || { echo "ERROR: audit checkpoint verification FAILED" >&2; exit 1; }
               volumeMounts:
                 - name: checkpoint-creds
                   mountPath: /var/run/secrets/checkpoint
                   readOnly: true
               resources:
-                requests:
-                  cpu: "10m"
-                  memory: "16Mi"
-                limits:
-                  cpu: "100m"
-                  memory: "64Mi"
+                requests: {cpu: "10m", memory: "16Mi"}
+                limits: {cpu: "100m", memory: "64Mi"}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true

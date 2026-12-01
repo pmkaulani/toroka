@@ -65,15 +65,16 @@ Create the required Secret first:
 ```bash
 kubectl create secret generic toroka-ent-checkpoint-creds \
   --namespace toroka \
-  --from-literal=checkpoint-api-token="<service-account-bearer-token>" \
-  --from-literal=checkpoint-verify-url="http://enterprise-api:8080/api/enterprise/v1/audit/checkpoints"
+  --from-literal=oidc-token-url="https://idp.example/oauth2/token" \
+  --from-literal=oidc-client-id="<client-id>" \
+  --from-literal=oidc-client-secret="<client-secret>"
 ```
 
 > [!IMPORTANT]
-> The bearer token must belong to a service account whose JWT `groups`
-> claim (or the configured `role_claim`) maps to the `auditor` role in
-> `TOROKA_ENT_ROLE_MAP_JSON`.  Investigators and authorisers must NOT
-> be used for the scheduled checkpoint writer.
+> The Enterprise API only accepts short-lived OIDC JWTs (RS256/ES256, `exp` required); it has no static API keys. The
+> jobs therefore obtain a fresh token with the OAuth2 client-credentials grant on every run. The IdP client must
+> produce a token whose `groups` claim (or the configured `role_claim`) maps to the `auditor` role in
+> `TOROKA_ENT_ROLE_MAP_JSON`. Investigators and authorisers must NOT be used for the scheduled jobs.
 
 ## Manual checkpoint smoke test
 
@@ -85,35 +86,33 @@ curl -s -X POST \
   -H "Authorization: Bearer ${TOKEN}" \
   http://localhost:8080/api/enterprise/v1/audit/checkpoints | jq .
 
-# 2. Verify it (replace <id> with the checkpoint_id from step 1)
+# 2. Verify the latest stored checkpoint against the database (no id in the path; no body = latest)
 curl -s -X POST \
   -H "Authorization: Bearer ${TOKEN}" \
-  http://localhost:8080/api/enterprise/v1/audit/checkpoints/<id>/verify | jq .
+  http://localhost:8080/api/enterprise/v1/audit/checkpoints/verify | jq .
+# Expected: HTTP 200 with {"valid": true, ...}
 
-# 3. Tamper test: corrupt the checkpoint file and verify it fails
-CHECKPOINT_DIR="${TOROKA_ENT_AUDIT_CHECKPOINT_DIR}"
-LATEST=$(ls -t "${CHECKPOINT_DIR}" | head -1)
-printf 'TAMPERED' >> "${CHECKPOINT_DIR}/${LATEST}"
-curl -s -X POST \
-  -H "Authorization: Bearer ${TOKEN}" \
-  http://localhost:8080/api/enterprise/v1/audit/checkpoints/<id>/verify
-# Expected: 400 / verification failure, NOT 200
+# 3. Tamper test, on a SCRATCH database only: change or delete one audit row that is older than the checkpoint,
+#    then run step 2 again.
+# Expected: HTTP 200 with {"valid": false, "message": "..."}.
+# Verification failure is reported in the body, not as an HTTP error, so automation must check "valid".
 ```
 
 ## HMAC key rotation
 
 > [!WARNING]
-> Key rotation does NOT invalidate existing checkpoints.  Existing
-> checkpoints remain valid under their original key.  Store old keys
-> until all checkpoints signed with them have been archived (typically
-> after the regulatory retention period).
+> With the current implementation the API verifies against ONE key (key id `ent-hmac-v1`). After a rotation, older
+> checkpoints no longer verify in the API (they report `valid: false`), and the verifier job reads the latest stored
+> checkpoint, so it fails until a checkpoint signed with the new key exists. Keep the old key to verify archived
+> checkpoints offline, and write a new checkpoint immediately after rotating. Multi-key verification (a key id per
+> key plus a keyring) is a planned follow-up.
 
 1. Generate a new key: `python3 -c "import secrets; print(secrets.token_hex(32))"`
 2. Update the secret (`TOROKA_ENT_AUDIT_CHECKPOINT_KEY`) in your KMS /
    Kubernetes Secret.
 3. Roll the enterprise-api pods (zero-downtime rolling update is fine).
-4. Run the manual smoke test above with the new key.
-5. Keep the old key in a secondary secret for archival verification.
+4. Immediately write a new checkpoint (`POST /audit/checkpoints`) and run the manual smoke test above.
+5. Keep the old key in a secondary secret for offline verification of archived checkpoints.
 
 ## Alerting
 
