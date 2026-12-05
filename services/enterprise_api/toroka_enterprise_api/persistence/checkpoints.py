@@ -5,6 +5,7 @@ import base64
 import hmac
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
@@ -56,6 +57,20 @@ class HMACCheckpointVerifier:
         return hmac.compare_digest(expected, signature)
 
 
+class HMACKeyringCheckpointVerifier:
+    """Multi-key HMAC-SHA256 checkpoint verifier supporting archived keys across rotations."""
+
+    def __init__(self, keys: dict[str, bytes]):
+        self.keys = dict(keys)
+
+    def verify(self, payload: bytes, key_id: str, signature: bytes) -> bool:
+        key = self.keys.get(key_id)
+        if not key:
+            return False
+        expected = hmac.new(key, payload, "sha256").digest()
+        return hmac.compare_digest(expected, signature)
+
+
 class ImmutableCheckpointStore(Protocol):
     """Protocol for bank-controlled immutable object storage."""
 
@@ -102,11 +117,19 @@ class DirectoryImmutableCheckpointStore:
         if file_path.exists():
             raise FileExistsError(f"Immutable checkpoint '{object_key}' already exists on disk")
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to temporary file and move without overwriting
-        tmp_file = file_path.with_suffix(".tmp")
-        tmp_file.write_bytes(content)
-        # Exclusive rename
-        tmp_file.rename(file_path)
+        # Write a private temp file, then publish it with a hard link: unlike rename(), link() fails atomically if the
+        # target already exists, so a racing writer can never replace an existing checkpoint.
+        tmp_file = file_path.with_name(f"{file_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        with open(tmp_file, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(tmp_file, file_path)
+        except FileExistsError:
+            raise FileExistsError(f"Immutable checkpoint '{object_key}' already exists on disk") from None
+        finally:
+            tmp_file.unlink(missing_ok=True)
 
     def get(self, object_key: str) -> bytes | None:
         file_path = self.base_dir / object_key

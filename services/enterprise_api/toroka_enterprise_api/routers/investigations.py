@@ -20,9 +20,16 @@ from toroka_enterprise.investigation.contracts import (
     TransactionEventIn,
     TransactionEventOut,
 )
-from ..auth import EnterprisePrincipal, get_current_principal
+from ..auth import EnterprisePrincipal, get_current_principal, require_roles
+from ..permissions import ROLE_AUDITOR, ROLE_AUTHORISER, ROLE_INVESTIGATOR, ROLE_SYSTEM_ADMINISTRATOR
 from ..dependencies import get_installation_id, get_investigation_service
 from ..services.investigations import InvestigationService
+
+# Who may do what. Mirrors the roles already used on the neighbouring routes.
+_READ_ROLES = (ROLE_AUDITOR, ROLE_AUTHORISER, ROLE_INVESTIGATOR, ROLE_SYSTEM_ADMINISTRATOR)
+_OPERATE_ROLES = (ROLE_AUTHORISER, ROLE_INVESTIGATOR, ROLE_SYSTEM_ADMINISTRATOR)
+_DECIDE_ROLES = (ROLE_AUTHORISER, ROLE_SYSTEM_ADMINISTRATOR)
+
 
 router = APIRouter(
     prefix="/api/enterprise/v1",
@@ -42,7 +49,7 @@ class ReferralPackApproveRequest(BaseModel):
 
 
 # --- Evidence & Entity Management ---
-@router.post("/cases/{case_id}/intelligence/evidence", response_model=EvidenceArtifactOut, status_code=status.HTTP_201_CREATED)
+@router.post("/cases/{case_id}/intelligence/evidence", response_model=EvidenceArtifactOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def add_case_evidence(
     case_id: str,
     payload: EvidenceArtifactIn,
@@ -58,7 +65,7 @@ def add_case_evidence(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post("/cases/{case_id}/intelligence/entities", response_model=EntityOut, status_code=status.HTTP_201_CREATED)
+@router.post("/cases/{case_id}/intelligence/entities", response_model=EntityOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def add_case_entity(
     case_id: str,
     payload: EntityIn,
@@ -74,7 +81,7 @@ def add_case_entity(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post("/cases/{case_id}/intelligence/relationships", response_model=RelationshipOut, status_code=status.HTTP_201_CREATED)
+@router.post("/cases/{case_id}/intelligence/relationships", response_model=RelationshipOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def add_case_relationship(
     case_id: str,
     payload: RelationshipIn,
@@ -90,7 +97,7 @@ def add_case_relationship(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.post("/cases/{case_id}/intelligence/transactions", response_model=TransactionEventOut, status_code=status.HTTP_201_CREATED)
+@router.post("/cases/{case_id}/intelligence/transactions", response_model=TransactionEventOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def add_case_transaction(
     case_id: str,
     payload: TransactionEventIn,
@@ -107,7 +114,7 @@ def add_case_transaction(
 
 
 # --- Investigation Intelligence & Analysis ---
-@router.get("/cases/{case_id}/intelligence/graph", response_model=GraphQueryResponse)
+@router.get("/cases/{case_id}/intelligence/graph", response_model=GraphQueryResponse, dependencies=[Depends(require_roles(*_READ_ROLES))])
 def get_case_graph(
     case_id: str,
     max_hops: int = Query(3, ge=1, le=10),
@@ -122,7 +129,7 @@ def get_case_graph(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
-@router.post("/cases/{case_id}/intelligence/findings/run", response_model=list[FindingOut])
+@router.post("/cases/{case_id}/intelligence/findings/run", response_model=list[FindingOut], dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def run_case_findings(
     case_id: str,
     principal: EnterprisePrincipal = Depends(get_current_principal),
@@ -135,7 +142,7 @@ def run_case_findings(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
-@router.get("/cases/{case_id}/intelligence/timeline", response_model=TimelineResponse)
+@router.get("/cases/{case_id}/intelligence/timeline", response_model=TimelineResponse, dependencies=[Depends(require_roles(*_READ_ROLES))])
 def get_case_timeline(
     case_id: str,
     principal: EnterprisePrincipal = Depends(get_current_principal),
@@ -148,7 +155,7 @@ def get_case_timeline(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
-@router.get("/cases/{case_id}/intelligence/money-flow")
+@router.get("/cases/{case_id}/intelligence/money-flow", dependencies=[Depends(require_roles(*_READ_ROLES))])
 def get_case_money_flow(
     case_id: str,
     root_entity_id: UUID = Query(...),
@@ -171,7 +178,7 @@ def get_case_money_flow(
 
 
 # --- Referral Packs ---
-@router.post("/cases/{case_id}/referral-packs/preview")
+@router.post("/cases/{case_id}/referral-packs/preview", dependencies=[Depends(require_roles(*_OPERATE_ROLES))])
 def preview_referral_pack(
     case_id: str,
     payload: ReferralPackPreviewRequest,
@@ -218,7 +225,7 @@ def approve_referral_pack(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.get("/referral-packs/{pack_id}")
+@router.get("/referral-packs/{pack_id}", dependencies=[Depends(require_roles(*_READ_ROLES))])
 def get_referral_pack(
     pack_id: str,
     principal: EnterprisePrincipal = Depends(get_current_principal),

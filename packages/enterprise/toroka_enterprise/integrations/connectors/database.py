@@ -39,7 +39,7 @@ class BankDatabaseConnector:
         self._allowed_views = allowed_views or (view_name,)
         self._mapper = record_mapper or (lambda raw, inst, conn: map_core_banking_transaction(raw, installation_id=inst, connector_id=conn))
 
-        if not _IDENTIFIER_RE.match(self._cursor_column):
+        if not _IDENTIFIER_RE.fullmatch(self._cursor_column):
             raise SchemaValidationError(f"Invalid cursor column identifier: '{self._cursor_column}'")
 
         if self._view_name not in self._allowed_views:
