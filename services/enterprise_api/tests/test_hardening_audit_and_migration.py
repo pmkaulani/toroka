@@ -210,3 +210,15 @@ def test_trust_registry_load_failure_is_logged(caplog):
         svc = ProductionGovernanceService(BrokenSession(), "inst-err")
     assert svc.trust_registry.get_signers("inst-err") == []
     assert any("Failed loading trust registry records" in rec.message for rec in caplog.records)
+
+
+def test_enterprise_alembic_upgrade_head_on_clean_sqlite(tmp_path, monkeypatch):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+
+    db_path = tmp_path / "clean_alembic.db"
+    monkeypatch.setenv("TOROKA_ENT_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    command.upgrade(cfg, "head")
+    assert db_path.exists()
