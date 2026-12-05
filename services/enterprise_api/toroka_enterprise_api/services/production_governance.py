@@ -608,7 +608,7 @@ class ProductionGovernanceService:
                     )
                 )
         except Exception:
-            pass
+            logger.exception("Failed loading trust registry records for installation %s", self.installation_id)
 
     def get_kill_switch(self) -> KillSwitch:
         """Returns a domain KillSwitch backed by the persistent database store."""

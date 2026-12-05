@@ -18,6 +18,8 @@ from ..integration_schemas import IncomingEventResponse
 
 logger = logging.getLogger(__name__)
 
+MAX_EVENT_BODY_BYTES = 1024 * 1024  # 1 MiB ceiling before HMAC verification
+
 router = APIRouter(
     prefix="/api/enterprise/v1/integrations/events",
     tags=["Enterprise Event Ingestion"],
@@ -52,7 +54,28 @@ async def receive_signed_event(
             detail=f"Signed event connector '{x_connector_id}' not found or invalid",
         )
 
-    raw_body = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_EVENT_BODY_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Signed event payload exceeds maximum allowed size",
+                )
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Content-Length header")
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_EVENT_BODY_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Signed event payload exceeds maximum allowed size",
+            )
+        chunks.append(chunk)
+    raw_body = b"".join(chunks)
     try:
         event_id, event_type, canonical_record = conn.verify_and_parse_event(
             body=raw_body,

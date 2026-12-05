@@ -129,14 +129,18 @@ class ConfirmationOfPayeeEngine:
         re.IGNORECASE,
     )
 
+    MAX_NAME_LENGTH = 512
+
     @classmethod
     def normalize_name(cls, name: str, is_business: bool = False) -> list[str]:
         """Normalizes a raw name into an ordered list of clean comparison tokens."""
         if not name:
             return []
 
+        # Bound length before O(n*m) string similarity algorithms to prevent CPU DoS.
+        bounded = name[: cls.MAX_NAME_LENGTH]
         # 1. Unicode NFKC normalization
-        norm = unicodedata.normalize("NFKC", name).lower()
+        norm = unicodedata.normalize("NFKC", bounded).lower()
 
         # 2. Strip paybill/till prefixes (e.g. "Paybill 522522 - Acme Corp" -> "Acme Corp")
         norm = cls.PAYBILL_PREFIX_PATTERN.sub("", norm)

@@ -57,6 +57,20 @@ class HMACCheckpointVerifier:
         return hmac.compare_digest(expected, signature)
 
 
+class HMACKeyringCheckpointVerifier:
+    """Multi-key HMAC-SHA256 checkpoint verifier supporting archived keys across rotations."""
+
+    def __init__(self, keys: dict[str, bytes]):
+        self.keys = dict(keys)
+
+    def verify(self, payload: bytes, key_id: str, signature: bytes) -> bool:
+        key = self.keys.get(key_id)
+        if not key:
+            return False
+        expected = hmac.new(key, payload, "sha256").digest()
+        return hmac.compare_digest(expected, signature)
+
+
 class ImmutableCheckpointStore(Protocol):
     """Protocol for bank-controlled immutable object storage."""
 

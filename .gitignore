@@ -48,3 +48,4 @@ packages/rules/ssi_rules/ml/data/feedback_queue.jsonl
 *.egg-info/
 build/
 .toroka-enterprise-hardening-backup/
+.ci-oidc/

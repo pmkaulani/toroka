@@ -100,19 +100,20 @@ curl -s -X POST \
 
 ## HMAC key rotation
 
-> [!WARNING]
-> With the current implementation the API verifies against ONE key (key id `ent-hmac-v1`). After a rotation, older
-> checkpoints no longer verify in the API (they report `valid: false`), and the verifier job reads the latest stored
-> checkpoint, so it fails until a checkpoint signed with the new key exists. Keep the old key to verify archived
-> checkpoints offline, and write a new checkpoint immediately after rotating. Multi-key verification (a key id per
-> key plus a keyring) is a planned follow-up.
+> [!NOTE]
+> Multi-key verification is supported via `TOROKA_ENT_AUDIT_CHECKPOINT_KEY_ID` (default `ent-hmac-v1`) and
+> `TOROKA_ENT_AUDIT_CHECKPOINT_PREVIOUS_KEYS_JSON` (or its `_FILE` variant). When rotating keys, bump
+> `TOROKA_ENT_AUDIT_CHECKPOINT_KEY_ID` (e.g. `ent-hmac-v2`), place the retired key under its `key_id` in
+> `TOROKA_ENT_AUDIT_CHECKPOINT_PREVIOUS_KEYS_JSON`, and both old and new checkpoints remain verifiable in the API.
+> If you replace `TOROKA_ENT_AUDIT_CHECKPOINT_KEY` without bumping the key ID or retaining the old key in the
+> previous-keys map, older checkpoints will report `valid: false` and the verifier job will fail until a new
+> checkpoint is written.
 
 1. Generate a new key: `python3 -c "import secrets; print(secrets.token_hex(32))"`
-2. Update the secret (`TOROKA_ENT_AUDIT_CHECKPOINT_KEY`) in your KMS /
-   Kubernetes Secret.
-3. Roll the enterprise-api pods (zero-downtime rolling update is fine).
-4. Immediately write a new checkpoint (`POST /audit/checkpoints`) and run the manual smoke test above.
-5. Keep the old key in a secondary secret for offline verification of archived checkpoints.
+2. Move the previous key into `TOROKA_ENT_AUDIT_CHECKPOINT_PREVIOUS_KEYS_JSON` (e.g. `{"ent-hmac-v1": "<old-key>"}`).
+3. Set `TOROKA_ENT_AUDIT_CHECKPOINT_KEY` to the new key and bump `TOROKA_ENT_AUDIT_CHECKPOINT_KEY_ID` (e.g. `ent-hmac-v2`).
+4. Roll the enterprise-api pods (zero-downtime rolling update is fine).
+5. Write a new checkpoint (`POST /audit/checkpoints`) and run the manual smoke test above.
 
 ## Alerting
 

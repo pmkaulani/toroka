@@ -63,11 +63,13 @@ services:
       TOROKA_VAULT_DATABASE_URL_FILE: /run/secrets/vault_database_url
       TOROKA_VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
       TOROKA_VAULT_APPROVAL_KEY_FILE: /run/secrets/vault_approval_key
+      TOROKA_VAULT_MASTER_KEK_FILE: /run/secrets/vault_master_kek
 
     secrets:
       - vault_database_url
       - vault_service_token
       - vault_approval_key
+      - vault_master_kek
 
     depends_on:
       vault-db:
@@ -87,6 +89,10 @@ services:
     environment:
       TOROKA_ENT_ENV: production
       TOROKA_ENT_AUTH_MODE: oidc
+      TOROKA_ENT_OIDC_ISSUER: ${TOROKA_ENT_OIDC_ISSUER:-https://idp.bank.example.com}
+      TOROKA_ENT_OIDC_AUDIENCE: ${TOROKA_ENT_OIDC_AUDIENCE:-toroka-enterprise-api}
+      TOROKA_ENT_OIDC_JWKS_URL: ${TOROKA_ENT_OIDC_JWKS_URL:-https://idp.bank.example.com/.well-known/jwks.json}
+      TOROKA_ENT_EXPECTED_SCHEMA_REVISION: ${TOROKA_ENT_EXPECTED_SCHEMA_REVISION:-023_investigation_intelligence_and_security_hardening}
       TOROKA_ENT_DATABASE_URL_FILE: /run/secrets/enterprise_database_url
       TOROKA_ENT_VAULT_SERVICE_URL: http://identity-vault:8200
       TOROKA_ENT_VAULT_SERVICE_TOKEN_FILE: /run/secrets/vault_service_token
@@ -159,3 +165,6 @@ secrets:
 
   vault_approval_key:
     file: ./secrets/vault_approval_key.txt
+
+  vault_master_kek:
+    file: ./secrets/vault_master_kek.txt

@@ -138,10 +138,18 @@ def _amount(v: Any) -> int:
     try:
         if "." in text:
             d = Decimal(text)
+            if not d.is_finite():
+                raise ValueError("non-finite amount")
             return int((d * Decimal(100)).to_integral_exact())
         return int(text)
-    except (InvalidOperation, ValueError):
-        return int(round(float(text)))
+    except (ArithmeticError, ValueError) as exc:
+        try:
+            d = Decimal(text)
+            if not d.is_finite():
+                raise ValueError("non-finite amount") from exc
+            return int((d * Decimal(100)).to_integral_exact())
+        except (ArithmeticError, ValueError) as inner_exc:
+            raise ValueError(f"invalid amount: {text!r}") from inner_exc
 
 
 
