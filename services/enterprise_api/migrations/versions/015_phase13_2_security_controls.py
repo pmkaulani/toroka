@@ -37,7 +37,7 @@ def upgrade() -> None:
         sa.Column("security_level", sa.String(50), nullable=False, server_default=sa.text("'BANK_MANAGED_HSM'")),
         sa.Column("activated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("is_revoked", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("is_revoked", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("revocation_reason", sa.Text(), nullable=True),
         sa.Column("registered_by", sa.String(255), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -47,7 +47,7 @@ def upgrade() -> None:
     with op.batch_alter_table("enterprise_validation_runs") as batch_op:
         batch_op.add_column(sa.Column("execution_provenance_digest", sa.String(64), nullable=True))
         batch_op.add_column(sa.Column("executor_id", sa.String(100), nullable=True))
-        batch_op.add_column(sa.Column("is_trusted_execution", sa.Boolean(), nullable=False, server_default=sa.text("0")))
+        batch_op.add_column(sa.Column("is_trusted_execution", sa.Boolean(), nullable=False, server_default=sa.false()))
 
     # 4. In-flight evaluations: add integration_mode
     with op.batch_alter_table("enterprise_inflight_payment_evaluations") as batch_op:

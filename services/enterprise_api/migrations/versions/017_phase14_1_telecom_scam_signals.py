@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column("sim_swap_status", sa.String(50), nullable=False, server_default=sa.text("'NO_SWAP'")),
         sa.Column("sim_swap_age_hours", sa.Float(), nullable=True),
         sa.Column("scam_signal_score", sa.Float(), nullable=False, server_default=sa.text("0.0")),
-        sa.Column("is_high_coercion_risk", sa.Boolean(), nullable=False, server_default=sa.text("0"), index=True),
+        sa.Column("is_high_coercion_risk", sa.Boolean(), nullable=False, server_default=sa.false(), index=True),
         sa.Column("coercion_indicators", sa.JSON(), nullable=False),
         sa.Column("advisory_action", sa.String(100), nullable=False),
         sa.Column("statutory_warning", sa.Text(), nullable=True),
