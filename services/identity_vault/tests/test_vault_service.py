@@ -291,3 +291,21 @@ def test_vault_health_endpoints(vault_client):
     r2 = vault_client.get("/internal/v1/health/ready")
     assert r2.status_code == 200
     assert r2.json()["status"] == "ready"
+
+
+def test_durable_kms_key_provider_supports_longer_base64_keks():
+    with pytest.raises(ValueError, match="at least 256 bits"):
+        DurableKMSKeyProvider(master_kek=b"short-key", key_version="v1")
+
+    # `openssl rand -base64 48` yields 64 bytes; AESGCM requires exact 256-bit key material.
+    long_secret = b"ci-vault-durable-master-kek-at-least-32-bytes-long-and-longer-base64"
+    kms = DurableKMSKeyProvider(master_kek=long_secret, key_version="v1")
+    cipher = EnvelopeVaultCipher(
+        key_provider=kms,
+        key_id_map={"v1": "alias/durable-key"},
+        current_version="v1",
+    )
+    aad = b"inst-003:STF-03"
+    ciphertext, version = cipher.encrypt("Jane Doe", "v1", aad=aad)
+    assert version == "v1"
+    assert cipher.decrypt(ciphertext, "v1", aad=aad) == "Jane Doe"

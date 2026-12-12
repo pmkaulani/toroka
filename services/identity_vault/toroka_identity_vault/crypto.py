@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from typing import Protocol
@@ -77,7 +78,9 @@ class DurableKMSKeyProvider:
     def __init__(self, master_kek: bytes, key_version: str = "v1"):
         if not master_kek or len(master_kek) < 32:
             raise ValueError("Durable master KEK must be at least 256 bits (32 bytes)")
-        self.master_kek = master_kek
+        # Preserve exact 32-byte AES-256 keys; derive 256-bit key material via SHA-256 when operators supply
+        # longer secrets (e.g. `openssl rand -base64 48` documented in secrets/README.md).
+        self.master_kek = master_kek if len(master_kek) == 32 else hashlib.sha256(master_kek).digest()
         self.key_version = key_version
         self._kek_cipher = AESGCM(self.master_kek)
 
