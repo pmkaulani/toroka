@@ -25,23 +25,33 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # 1. Update enterprise_runs with installation_id
-    with op.batch_alter_table("enterprise_runs") as batch_op:
-        batch_op.add_column(
-            sa.Column(
-                "installation_id",
-                sa.String(100),
-                nullable=False,
-                server_default="toroka-default-installation",
-            )
-        )
-        batch_op.create_index("ix_enterprise_runs_installation_id", ["installation_id"])
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+
+    # 1. Update enterprise_runs with installation_id (already present from 002 on fresh DBs)
+    runs_cols = {c["name"] for c in inspector.get_columns("enterprise_runs")}
+    runs_indexes = {idx["name"] for idx in inspector.get_indexes("enterprise_runs")}
+    if "installation_id" not in runs_cols or "ix_enterprise_runs_installation_id" not in runs_indexes:
+        with op.batch_alter_table("enterprise_runs") as batch_op:
+            if "installation_id" not in runs_cols:
+                batch_op.add_column(
+                    sa.Column(
+                        "installation_id",
+                        sa.String(100),
+                        nullable=False,
+                        server_default="toroka-default-installation",
+                    )
+                )
+            if "ix_enterprise_runs_installation_id" not in runs_indexes:
+                batch_op.create_index("ix_enterprise_runs_installation_id", ["installation_id"])
 
     # 2. Update enterprise_reveal_requests with reveal_token
-    with op.batch_alter_table("enterprise_reveal_requests") as batch_op:
-        batch_op.add_column(
-            sa.Column("reveal_token", sa.Text(), nullable=True)
-        )
+    reveal_cols = {c["name"] for c in inspector.get_columns("enterprise_reveal_requests")}
+    if "reveal_token" not in reveal_cols:
+        with op.batch_alter_table("enterprise_reveal_requests") as batch_op:
+            batch_op.add_column(
+                sa.Column("reveal_token", sa.Text(), nullable=True)
+            )
 
     # 3. enterprise_evidence_artifacts
     op.create_table(

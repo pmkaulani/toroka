@@ -21,15 +21,36 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _read_env_or_file(name: str) -> str:
+    """Read NAME, or the file named by NAME_FILE (how compose / Kubernetes mount secrets)."""
+    file_path = os.environ.get(f"{name}_FILE", "")
+    if file_path:
+        try:
+            with open(file_path, encoding="utf-8") as handle:
+                return handle.read().strip()
+        except OSError as exc:
+            raise RuntimeError(f"Required secret file for {name} is unavailable") from exc
+    return os.environ.get(name, "")
+
+
 DEFAULT_DEV_GRANT_KEY = b"toroka-dev-approval-signing-key-32b-min!"
 
 
 def get_grant_signing_key(configured_key: str | bytes | None = None) -> bytes:
+    """Key that signs and verifies reveal grants.
+
+    Order: explicit argument, then TOROKA_VAULT_APPROVAL_KEY (or its *_FILE variant), then the public development
+    constant. Staging and production refuse to start without an approval key (see the settings validate()), and the
+    key must differ from the service token: the token authenticates the caller to the vault, the approval key proves
+    that two people approved. The previous code also looked only at plain environment variables and fell back to the
+    token name, so a deployment that mounts secrets as *_FILE files silently signed every grant with the public
+    constant below.
+    """
     if configured_key:
         key_bytes = configured_key.encode("utf-8") if isinstance(configured_key, str) else configured_key
         if len(key_bytes) >= 32:
             return key_bytes
-    env_key = os.environ.get("TOROKA_VAULT_APPROVAL_KEY", "") or os.environ.get("TOROKA_ENT_VAULT_SERVICE_TOKEN", "")
+    env_key = _read_env_or_file("TOROKA_VAULT_APPROVAL_KEY")
     if env_key and len(env_key.encode("utf-8")) >= 32:
         return env_key.encode("utf-8")
     return DEFAULT_DEV_GRANT_KEY

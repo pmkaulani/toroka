@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from toroka_enterprise.governance.scameter_shield import ScameterRiskLevel
 from decimal import Decimal
 from typing import Any, Literal
 from pydantic import BaseModel, Field
@@ -1169,7 +1170,7 @@ class ScameterWaiverCreateRequest(BaseModel):
     account_id: str
     customer_id: str
     proxy_id: str
-    risk_level: str
+    risk_level: ScameterRiskLevel
     transfer_amount: Decimal
     customer_consent_ack: bool = True
 

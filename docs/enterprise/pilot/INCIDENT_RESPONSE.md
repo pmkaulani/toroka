@@ -3,7 +3,9 @@
 ## 1. Regulatory Context & Institutional Responsibility
 
 > [!IMPORTANT]
-> Under Central Bank of Kenya (CBK) cybersecurity guidelines and relevant regulatory frameworks, licensed financial institutions bear sole statutory responsibility for reporting material cybersecurity incidents and customer data compromises to the regulator and relevant authorities within stipulated timelines (e.g. within 2 hours of confirmation).
+> Under Central Bank of Kenya (CBK) cybersecurity guidelines and the Kenya Data Protection Act, 2019 (Section 43), licensed financial institutions and data controllers bear sole statutory responsibility for reporting material incidents within stipulated timelines:
+> - **CBK Cybersecurity Incidents:** report to CBK within stipulated regulatory timelines (e.g. within 2 hours of confirmation).
+> - **ODPC Personal Data Breaches:** notify the Office of the Data Protection Commissioner (ODPC) without delay and within **72 hours** of becoming aware of a personal data breach likely to result in a real risk of harm to data subjects, and notify affected data subjects where required.
 > 
 > **Toroka Enterprise is investigative and security software; it does not submit regulatory reports, provide legal counsel, or substitute for the bank's statutory incident reporting obligations.**
 > 

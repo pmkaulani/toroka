@@ -80,18 +80,31 @@ class BankEventConnector:
         except Exception as exc:
             raise SchemaValidationError(f"Invalid event JSON body: {exc}") from exc
 
+        if not isinstance(data, dict):
+            raise SchemaValidationError("Event JSON body must be a JSON object")
+
         event_id = str(data.get("event_id") or "").strip()
         if not event_id:
             raise SchemaValidationError("Event missing required event_id")
 
         ts = data.get("timestamp")
-        if ts is not None:
-            now = int(time.time())
-            if abs(now - int(ts)) > self._tolerance:
-                raise ReplayError(f"Event timestamp expired or clock skewed beyond {self._tolerance}s")
+        if ts is None or isinstance(ts, bool):
+            raise SchemaValidationError("Event missing required numeric timestamp")
+        try:
+            ts_int = int(ts)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise SchemaValidationError(f"Invalid event timestamp: {exc}") from exc
+
+        now = int(time.time())
+        if abs(now - ts_int) > self._tolerance:
+            raise ReplayError(f"Event timestamp expired or clock skewed beyond {self._tolerance}s")
 
         event_type = str(data.get("event_type") or "EVENT")
-        payload = data.get("payload") or {}
+        payload = data.get("payload")
+        if payload is None:
+            payload = {}
+        elif not isinstance(payload, dict):
+            raise SchemaValidationError("Event payload must be a JSON object")
 
         rec = self._mapper(payload, installation_id, self._connector_id)
         return event_id, event_type, rec

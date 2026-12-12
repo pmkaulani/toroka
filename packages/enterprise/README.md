@@ -4,17 +4,28 @@ Decision support for authorised investigators. It surfaces **leads with cited ev
 Built on `toroka_core` (shared with the consumer app): typed evidence, source-independent scoring, injectable profile.
 
 ## What exists
+
+### Core Insider-Risk & Contract Modules (`toroka_enterprise/*.py`)
 | Module | Job |
 |---|---|
-| `data_contract.py` | Versioned bank data contract and detector dependency registry: field metadata, PII classifications, readiness expectations, Markdown/JSON catalogue generation, deterministic contract hashing |
-| `coverage.py`, `discover.py` | Formal readiness engine (READY, DEGRADED, CHECK, BLIND) driven by the central data contract registry; mapping suggester (drafts only) |
-| `mapping.py`, `ingest.py`, `schema.py`, `pseudonym.py` | Read-only flat-file extracts from any system via a mapping file -> keyed-HMAC pseudonymised dataset + a **data-quality report** (rejected rows, missing feeds, unmapped accounts, naive timestamps read as EAT, branches with incomplete CRM, absent-field detection) |
+| `data_contract.py` | Versioned bank data contract (`v2.0.0`) and detector dependency registry: field metadata, PII classifications, readiness expectations, Markdown/JSON catalogue generation, deterministic contract hashing |
+| `coverage.py`, `discover.py` | Formal readiness engine (`READY`, `DEGRADED`, `CHECK`, `BLIND`) driven by the central data contract registry; mapping suggester (drafts only) |
+| `mapping.py`, `ingest.py`, `schema.py`, `pseudonym.py` | Read-only flat-file extracts from any system via a mapping file -> keyed-HMAC pseudonymised dataset (`Pseudonymiser.ref()` casefolds; `legacy_ref()` supports pre-casefold migration) + a **data-quality report** |
 | `scenarios.py` | Eight providers: access justification, bulk browsing, contact/authentication change, dormant/deceased reactivation, change-then-money, suspense-posting integrity, payroll beneficiary integrity, entitlement integrity |
 | `profile.py` | Insider scoring policy and wording: no time decay on case evidence; **no single rule hit can take the "critical" shortcut**; review-state labels instead of risk verdicts |
-| `scan.py` | Candidate focuses -> `EvidenceEngine` -> surfaced leads (PRIORITY REVIEW / REVIEW / CONFLICTING RECORDS) |
-| `casework.py`, `audit.py` | RBAC case store, **dual-approval identity reveal** (different user, written reason, single use, 24h expiry), closing requires the alternative explanations considered; hash-chained append-only audit log |
+| `scan.py` | Candidate focuses -> `EvidenceEngine` -> surfaced leads (`PRIORITY REVIEW` / `REVIEW` / `CONFLICTING RECORDS`) |
+| `casework.py`, `audit.py` | Thread-safe (`RLock`) RBAC case store, **case-scoped dual-approval single-use identity reveal** (compare-and-set `UPDATE ... WHERE status=...`, different user, written reason, 24h expiry), closing requires alternative explanations considered; hash-chained append-only audit log with optional HMAC key |
 | `manifest.py`, `report.py` | Run manifests, reproduce, and self-contained HTML investigation reports |
+| `cli.py`, `cli_verify.py` | Runtime CLI (`demo`, `scan`, `validate`, `data-contract`, `reproduce`, `report`) + standalone offline verifier `toroka-verify` (verifies evidence passports, release manifests, and forensic dossiers) |
 | `foreign.py`, `replay.py` | Foreign-shaped test exports; synthetic extracts with injected patterns drawn from public cases, plus hard negatives and an evaluation harness |
+
+### Subpackages
+| Subpackage | Key Responsibilities |
+|---|---|
+| `integrations/` | Pluggable batch/event connectors (`connectors/` for File CSV/JSONL, REST, read-only DB views, HMAC webhooks with replay protection), idempotent ingestion (`ingestion.py`), `defusedxml`-hardened ISO 20022 `pacs.008`/`pacs.002` evaluation (`iso20022.py`), Confirmation of Payee (`cop.py`), SIC5 parallel clearing (`sic5_parallel.py`), Federated Mule Directory (`federated_mule.py`, fail-closed salt checks across `TOROKA_ENV`/`ENVIRONMENT`/`TOROKA_ENT_ENV`), Golden Hour intake, Precautionary Holds, MED2 5-layer cascading clawbacks, and Telecom Scam Signals |
+| `intelligence/` | MAD behavioral baselines + poisoning guard (`baseline_guard.py`, `deviation.py`, `behavioral_biometrics.py`), temporal correlation rules, deterministic attack reconstruction (`reconstruction_engine.py`, `attack_path.py`), competing scenarios & counterfactuals, Evidence Debt, network graph motifs & cross-bank collaboration (`network/`), institutional memory & pattern lifecycle (`memory/`), strategy replay (`simulation/`), mule cascade tracing (`mule_cascade.py`), and prompt-injection/homoglyph/grounding-hardened AI Copilot (`copilot/`) |
+| `investigation/` | Installation-scoped correlation tokens (`tokens.py`), SHA-256 custody verification (`evidence.py`), bounded temporal money-flow graphs (`money_flow.py`), policy rule engine (`rules.py`), and dual-approver referral package assembly (`referral_pack.py`) |
+| `governance/` | Asymmetric PKI & HSM signing + Merkle proof verification (`pki.py`), Evidence Passports & resolver (`evidence_passport.py`, `evidence_resolver.py`), Section 106B Forensic Dossiers (`forensic_dossier.py`), Quantitative Model Risk (`quantitative_risk.py` — PSI, KS, Wasserstein, disparate impact), champion-challenger promotion, release manifests, kill switches, Money Lock, SIM binding, safe accounts/delayed ATM cashouts, Scameter Shield, and SRF liability waterfall |
 
 ## Run
 ```

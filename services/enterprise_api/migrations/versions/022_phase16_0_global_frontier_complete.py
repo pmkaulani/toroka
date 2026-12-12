@@ -51,7 +51,7 @@ def upgrade() -> None:
         sa.Column("payee_account", sa.String(100), nullable=False, index=True),
         sa.Column("payee_institution", sa.String(100), nullable=False, server_default=sa.text("'Safaricom'")),
         sa.Column("label", sa.String(100), nullable=False),
-        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("registered_at", sa.DateTime(timezone=True), nullable=False),
     )
 
@@ -79,7 +79,7 @@ def upgrade() -> None:
         sa.Column("requested_limit", sa.Numeric(18, 4), nullable=False),
         sa.Column("requested_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("effective_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("is_cancelled", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("is_cancelled", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
 
     # 5. Brazil BCB Pix MED 2.0 5-Layer Cascading Clawback Traces
@@ -127,7 +127,7 @@ def upgrade() -> None:
         sa.Column("transfer_amount", sa.Numeric(18, 4), nullable=False),
         sa.Column("signed_timestamp", sa.DateTime(timezone=True), nullable=False),
         sa.Column("waiver_hash", sa.String(64), nullable=False),
-        sa.Column("is_institution_shielded", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("is_institution_shielded", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
 
 

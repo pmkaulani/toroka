@@ -12,7 +12,7 @@ if str(_root_dir) not in sys.path:
     sys.path.insert(0, str(_root_dir))
 
 from alembic import context
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from toroka_enterprise_api.persistence.models import Base
 
 url = os.environ.get("TOROKA_ENT_DATABASE_URL", "sqlite:///./enterprise_operational.db")
@@ -33,6 +33,22 @@ def run():
 
     engine = create_engine(url)
     with engine.connect() as conn:
+        if conn.dialect.name == "postgresql":
+            # Revision IDs from 013 onward exceed Alembic's default 32-char version_num width.
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS alembic_version ("
+                    "version_num VARCHAR(128) NOT NULL, "
+                    "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)"
+                )
+            )
+            conn.commit()
         context.configure(
             connection=conn,
             target_metadata=Base.metadata,

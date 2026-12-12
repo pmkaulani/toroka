@@ -48,3 +48,43 @@ jobs:
       - name: Type-check and build Workbench
         working-directory: apps/enterprise-workbench
         run: npm run build
+
+  compose-smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Provision ephemeral CI secrets
+        run: |
+          mkdir -p secrets .ci-oidc
+          chmod 777 .ci-oidc
+          printf 'ci_ent_db_secret_pass\n' > secrets/enterprise_db_password.txt
+          printf 'ci_vault_db_secret_pass\n' > secrets/vault_db_password.txt
+          printf 'postgresql+psycopg://toroka_ent:ci_ent_db_secret_pass@enterprise-db:5432/toroka_enterprise\n' > secrets/enterprise_database_url.txt
+          printf 'postgresql+psycopg://toroka_vault:ci_vault_db_secret_pass@vault-db:5432/toroka_vault\n' > secrets/vault_database_url.txt
+          printf 'ci-vault-internal-service-token-at-least-32-chars\n' > secrets/vault_service_token.txt
+          printf 'ci-vault-approval-signing-key-distinct-32-chars-min\n' > secrets/vault_approval_key.txt
+          printf 'ci-audit-checkpoint-hmac-key-at-least-32-bytes-long\n' > secrets/audit_checkpoint_key.txt
+          printf 'ci-vault-durable-master-kek-at-least-32-bytes-long\n' > secrets/vault_master_kek.txt
+      - name: Boot databases and run Alembic migrations
+        run: |
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml up -d --build enterprise-db vault-db mock-oidc
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml run --rm --no-deps enterprise-api \
+            sh -c 'export TOROKA_ENT_DATABASE_URL=$(cat /run/secrets/enterprise_database_url) && alembic -c services/enterprise_api/alembic.ini upgrade head'
+      - name: Start vault & API and verify non-root UID 10001 and checkpoint writeability
+        run: |
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml up -d --build identity-vault enterprise-api
+          test "$(docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml exec -T enterprise-api id -u)" = "10001"
+          test "$(docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml exec -T identity-vault id -u)" = "10001"
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml exec -T enterprise-api sh -c 'touch /app/audit-checkpoints/.probe && rm -f /app/audit-checkpoints/.probe'
+      - name: Execute end-to-end dual-approval reveal & checkpoint smoke test
+        run: |
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml run --rm smoke-tester
+      - name: Dump compose logs on failure
+        if: failure()
+        run: |
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml logs --no-color
+      - name: Tear down compose stack
+        if: always()
+        run: |
+          docker compose -f compose.enterprise.yaml -f deploy/compose.ci.yaml down -v

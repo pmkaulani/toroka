@@ -104,6 +104,12 @@ from ..permissions import (
 )
 from ..services.production_governance import ProductionGovernanceService
 
+# Who may do what. Mirrors the roles already used on the neighbouring routes in this file.
+_READ_ROLES = (ROLE_AUDITOR, ROLE_AUTHORISER, ROLE_INVESTIGATOR, ROLE_SYSTEM_ADMINISTRATOR)
+_OPERATE_ROLES = (ROLE_AUTHORISER, ROLE_INVESTIGATOR, ROLE_SYSTEM_ADMINISTRATOR)
+_DECIDE_ROLES = (ROLE_AUTHORISER, ROLE_SYSTEM_ADMINISTRATOR)
+
+
 router = APIRouter(
     prefix="/api/enterprise/v1/governance",
     tags=["Production Governance & Model Risk"],
@@ -1342,6 +1348,7 @@ def execute_cascade_directive(
 @router.post(
     "/money-lock/accounts/{account_id}/lock",
     response_model=MoneyLockAccountResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def lock_money_vault(
     account_id: str,
@@ -1355,13 +1362,14 @@ def lock_money_vault(
     return service.lock_money_vault(
         account_id=account_id,
         amount=request.amount,
-        actor=request.actor or principal.subject,
+        actor=principal.subject,   # never trust a client-supplied actor in the audit trail
     )
 
 
 @router.post(
     "/money-lock/accounts/{account_id}/attempt-digital-unlock",
     status_code=status.HTTP_403_FORBIDDEN,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def attempt_digital_unlock(
     account_id: str,
@@ -1407,6 +1415,7 @@ def branch_unlock_money_vault(
 @router.get(
     "/money-lock/accounts/{account_id}",
     response_model=MoneyLockAccountResponse,
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def get_money_lock_account(
     account_id: str,
@@ -1422,6 +1431,7 @@ def get_money_lock_account(
 @router.get(
     "/money-lock/accounts",
     response_model=list[MoneyLockAccountResponse],
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def list_money_lock_accounts(
     principal: EnterprisePrincipal = Depends(get_current_principal),
@@ -1496,6 +1506,7 @@ def escalate_precautionary_hold_to_camt056(
 @router.post(
     "/precautionary-holds/{hold_id}/recall",
     response_model=PrecautionaryHoldResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def recall_precautionary_hold(
     hold_id: str,
@@ -1512,6 +1523,7 @@ def recall_precautionary_hold(
 @router.get(
     "/precautionary-holds",
     response_model=list[PrecautionaryHoldResponse],
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def list_precautionary_holds(
     principal: EnterprisePrincipal = Depends(get_current_principal),
@@ -1548,6 +1560,7 @@ def enroll_sim_binding(
 @router.get(
     "/sim-binding/accounts/{account_id}",
     response_model=SimBindingEnrollResponse,
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def get_sim_binding(
     account_id: str,
@@ -1585,6 +1598,7 @@ def adjudicate_srf_claim(
 @router.post(
     "/customer-kill-switch/accounts/{account_id}/activate",
     response_model=CustomerKillSwitchResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def activate_customer_kill_switch(
     account_id: str,
@@ -1620,6 +1634,7 @@ def deactivate_customer_kill_switch(
 @router.get(
     "/customer-kill-switch/accounts/{account_id}",
     response_model=CustomerKillSwitchResponse,
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def get_customer_kill_switch(
     account_id: str,
@@ -1639,6 +1654,7 @@ def get_customer_kill_switch(
 @router.post(
     "/safe-accounts/accounts/{account_id}",
     response_model=SafeAccountResponse,
+    dependencies=[Depends(require_roles(*_DECIDE_ROLES))],
 )
 def register_designated_safe_account(
     account_id: str,
@@ -1655,6 +1671,7 @@ def register_designated_safe_account(
 @router.get(
     "/safe-accounts/accounts/{account_id}",
     response_model=list[SafeAccountResponse],
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def list_designated_safe_accounts(
     account_id: str,
@@ -1670,6 +1687,7 @@ def list_designated_safe_accounts(
 @router.post(
     "/delayed-atm/inbound-deposit/{account_id}",
     response_model=AtmWithdrawalEvaluateResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def record_atm_inbound_deposit(
     account_id: str,
@@ -1686,6 +1704,7 @@ def record_atm_inbound_deposit(
 @router.post(
     "/delayed-atm/evaluate-withdrawal/{account_id}",
     response_model=AtmWithdrawalEvaluateResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def evaluate_atm_withdrawal(
     account_id: str,
@@ -1706,6 +1725,7 @@ def evaluate_atm_withdrawal(
 @router.post(
     "/transfer-limits/accounts/{account_id}/increase-request",
     response_model=LimitIncreaseResponse,
+    dependencies=[Depends(require_roles(*_OPERATE_ROLES))],
 )
 def request_limit_increase(
     account_id: str,
@@ -1766,6 +1786,7 @@ def submit_golden_hour_report(
 @router.post(
     "/scameter/lookup",
     response_model=ScameterLookupResponse,
+    dependencies=[Depends(require_roles(*_READ_ROLES))],
 )
 def lookup_scameter_proxy(
     request: ScameterLookupRequest,
@@ -1781,6 +1802,7 @@ def lookup_scameter_proxy(
 @router.post(
     "/scameter/waivers",
     response_model=ScameterWaiverResponse,
+    dependencies=[Depends(require_roles(*_DECIDE_ROLES))],
 )
 def execute_scameter_waiver(
     request: ScameterWaiverCreateRequest,

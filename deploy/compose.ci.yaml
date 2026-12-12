@@ -1,0 +1,57 @@
+# CI override for compose.enterprise.yaml: adds an ephemeral HTTPS OIDC server and an in-network smoke runner.
+services:
+  mock-oidc:
+    build:
+      context: .
+      dockerfile: services/enterprise_api/Dockerfile
+    command: ["python", "/app/scripts/compose_reveal_smoke.py", "serve-oidc", "--out-dir", "/ci-oidc", "--port", "8443"]
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./.ci-oidc:/ci-oidc
+    networks:
+      - application
+    healthcheck:
+      test: ["CMD-SHELL", "SSL_CERT_FILE=/ci-oidc/oidc.crt python -c \"import urllib.request; urllib.request.urlopen('https://127.0.0.1:8443/.well-known/jwks.json')\""]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  enterprise-api:
+    environment:
+      TOROKA_ENT_OIDC_ISSUER: https://mock-oidc:8443
+      TOROKA_ENT_OIDC_AUDIENCE: toroka-enterprise-api
+      TOROKA_ENT_OIDC_JWKS_URL: https://mock-oidc:8443/.well-known/jwks.json
+      TOROKA_ENT_ROLE_MAP_JSON: '{"BANK_INV":"investigator","BANK_AUTH":"authoriser","BANK_AUDIT":"auditor","BANK_ADMIN":"system_administrator"}'
+      SSL_CERT_FILE: /ci-oidc/oidc.crt
+    volumes:
+      - ./.ci-oidc:/ci-oidc:ro
+    depends_on:
+      mock-oidc:
+        condition: service_healthy
+      enterprise-db:
+        condition: service_healthy
+      identity-vault:
+        condition: service_started
+
+  smoke-tester:
+    build:
+      context: .
+      dockerfile: services/enterprise_api/Dockerfile
+    command: ["python", "/app/scripts/compose_reveal_smoke.py", "run-smoke", "--oidc-dir", "/ci-oidc"]
+    secrets:
+      - enterprise_database_url
+      - vault_service_token
+    volumes:
+      - ./scripts:/app/scripts:ro
+      - ./.ci-oidc:/ci-oidc:ro
+    networks:
+      - application
+      - operational_db
+      - vault_service
+    depends_on:
+      enterprise-api:
+        condition: service_started
+      identity-vault:
+        condition: service_started
+      mock-oidc:
+        condition: service_healthy

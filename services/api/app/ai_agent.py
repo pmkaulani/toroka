@@ -15,12 +15,36 @@ import re
 from typing import Any
 
 import httpx
+from ssi_rules.signals import mask_credential_values
 
 from .config import Settings
 from .user_text import scrub_reply
 
 logger = logging.getLogger("toroka.ai")
 AI_TIMEOUT_SECONDS = max(3.0, min(float(os.getenv("AI_TIMEOUT_SECONDS", "12")), 30.0))
+
+_AI_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Kenyan National ID / passport / kitambulisho references
+    (re.compile(r"(?i)\b(?:national\s*id|id\s*(?:no\.?|number|#)|kitambulisho(?:\s*nambari)?|passport\s*(?:no\.?|number|#)?)\s*[:=#-]?\s*([A-Z0-9]{6,12})\b"), "[REDACTED_ID]"),
+    # Email addresses
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
+    # Explicit bank account / IBAN / card references
+    (re.compile(r"(?i)\b(?:account|acct|acc|iban|card)\s*(?:no\.?|number|#)?\s*[:=#-]?\s*([A-Z0-9][A-Z0-9 -]{5,24}[A-Z0-9])\b"), "[REDACTED_ACCOUNT]"),
+    # 13-19 digit card PANs (contiguous or space/hyphen separated)
+    (re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"), "[REDACTED_CARD]"),
+    # Self-introduced personal names ("my name is X", "naitwa X")
+    (re.compile(r"(?i)\b(my\s+name\s+is|call\s+me|naitwa|jina\s+langu\s+ni)\s+([A-Za-z]{2,24}(?:\s+[A-Za-z]{2,24})?)"), r"\1 [REDACTED_NAME]"),
+)
+
+
+def redact_for_external_ai(text: str) -> str:
+    """Strip credentials and direct personal identifiers before sending user text to a cloud LLM."""
+    if not text:
+        return text
+    cleaned, _ = mask_credential_values(text)
+    for pattern, replacement in _AI_REDACT_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
+    return cleaned
 
 TOROKA_SYSTEM_PROMPT = """\
 You are Toroka, an evidence-led digital safety assistant serving people in Kenya.
@@ -157,7 +181,8 @@ def investigate_with_ai(
     if not settings:
         return None
 
-    prompt = _build_ai_prompt(text, language, has_images=bool(images), public_sources=public_sources)
+    redacted_text = redact_for_external_ai(text)
+    prompt = _build_ai_prompt(redacted_text, language, has_images=bool(images), public_sources=public_sources)
 
     # 1. Google Gemini API
     if settings.gemini_api_key:
@@ -2116,10 +2141,18 @@ def chat_with_ai_multilingual(
         try:
             model = settings.ai_model if "gemini" in settings.ai_model else "gemini-flash-lite-latest"
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            redacted_findings = [
+                {
+                    **f,
+                    **({"excerpt": redact_for_external_ai(str(f["excerpt"]))} if f.get("excerpt") else {}),
+                    **({"plain_text": redact_for_external_ai(str(f["plain_text"]))} if f.get("plain_text") else {}),
+                }
+                for f in findings
+            ]
             context_parts = [
                 "INVESTIGATION CONTEXT:",
-                f"- Previous check summary: {check_summary}",
-                f"- Detected findings: {json.dumps(findings)}",
+                f"- Previous check summary: {redact_for_external_ai(check_summary)}",
+                f"- Detected findings: {json.dumps(redacted_findings)}",
                 f"- User's preferred language: {'Kiswahili' if language == 'sw' else 'English'}",
             ]
             if taxonomy_info:
@@ -2180,8 +2213,8 @@ def chat_with_ai_multilingual(
             ]
             for h in history:
                 role = "user" if h["role"] == "user" else "model"
-                contents.append({"role": role, "parts": [{"text": h["text"]}]})
-            contents.append({"role": "user", "parts": [{"text": user_message}]})
+                contents.append({"role": role, "parts": [{"text": redact_for_external_ai(h.get("text", ""))}]})
+            contents.append({"role": "user", "parts": [{"text": redact_for_external_ai(user_message)}]})
 
             payload = {
                 "system_instruction": {"parts": [{"text": TOROKA_SYSTEM_PROMPT}]},
@@ -2218,8 +2251,8 @@ def chat_with_ai_multilingual(
             ]
             for h in history:
                 role = "user" if h["role"] == "user" else "assistant"
-                messages.append({"role": role, "content": h["text"]})
-            messages.append({"role": "user", "content": user_message})
+                messages.append({"role": role, "content": redact_for_external_ai(h.get("text", ""))})
+            messages.append({"role": "user", "content": redact_for_external_ai(user_message)})
             payload = {
                 "model": settings.ai_model if "gpt" in settings.ai_model else "gpt-4o-mini",
                 "messages": messages,

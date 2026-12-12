@@ -608,7 +608,7 @@ class ProductionGovernanceService:
                     )
                 )
         except Exception:
-            pass
+            logger.exception("Failed loading trust registry records for installation %s", self.installation_id)
 
     def get_kill_switch(self) -> KillSwitch:
         """Returns a domain KillSwitch backed by the persistent database store."""
@@ -4735,7 +4735,7 @@ class ProductionGovernanceService:
 
         db_rec.is_revoked = True
         db_rec.revocation_reason = reason
-        self.trust_registry.revoke_signer(key_id, self.installation_id, reason)
+        self.trust_registry.revoke_signer(self.installation_id, key_id, reason)   # (installation_id, key_id, reason)
 
         append_audit(
             self.session,

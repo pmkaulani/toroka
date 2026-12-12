@@ -79,12 +79,18 @@ def create_app(
         from .persistence.checkpoints import (
             DirectoryImmutableCheckpointStore,
             HMACCheckpointSigner,
-            HMACCheckpointVerifier,
+            HMACKeyringCheckpointVerifier,
         )
         key_bytes = settings.audit_checkpoint_hmac_key.encode("utf-8")
+        active_key_id = settings.audit_checkpoint_key_id or "ent-hmac-v1"
+        keyring = {
+            kid: secret.encode("utf-8")
+            for kid, secret in settings.audit_checkpoint_previous_keys.items()
+        }
+        keyring[active_key_id] = key_bytes
         app.state.checkpoint_store = DirectoryImmutableCheckpointStore(settings.audit_checkpoint_dir)
-        app.state.checkpoint_signer = HMACCheckpointSigner(key_bytes, key_id="ent-hmac-v1")
-        app.state.checkpoint_verifier = HMACCheckpointVerifier(key_bytes, key_id="ent-hmac-v1")
+        app.state.checkpoint_signer = HMACCheckpointSigner(key_bytes, key_id=active_key_id)
+        app.state.checkpoint_verifier = HMACKeyringCheckpointVerifier(keyring)
     else:
         app.state.checkpoint_store = None
         app.state.checkpoint_signer = None
