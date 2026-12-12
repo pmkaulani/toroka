@@ -216,9 +216,36 @@ def test_enterprise_alembic_upgrade_head_on_clean_sqlite(tmp_path, monkeypatch):
     from pathlib import Path
     from alembic import command
     from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+    from toroka_enterprise.integrations.models import IntegrationBase
+    from toroka_enterprise.intelligence.models import IntelligenceBase
 
     db_path = tmp_path / "clean_alembic.db"
     monkeypatch.setenv("TOROKA_ENT_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
     cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     command.upgrade(cfg, "head")
     assert db_path.exists()
+
+    e1 = create_engine(f"sqlite:///{db_path.as_posix()}")
+    try:
+        insp1 = inspect(e1)
+        alembic_tables = set(insp1.get_table_names()) - {"alembic_version"}
+        for name, base in (("ApiBase", Base), ("IntelligenceBase", IntelligenceBase), ("IntegrationBase", IntegrationBase)):
+            orm_path = tmp_path / f"{name}.db"
+            e2 = create_engine(f"sqlite:///{orm_path.as_posix()}")
+            try:
+                base.metadata.create_all(e2)
+                insp2 = inspect(e2)
+                orm_tables = set(insp2.get_table_names())
+                assert not (orm_tables - alembic_tables), f"{name} missing from Alembic: {orm_tables - alembic_tables}"
+                for tbl in sorted(alembic_tables & orm_tables):
+                    c1 = {c["name"] for c in insp1.get_columns(tbl)}
+                    c2 = {c["name"] for c in insp2.get_columns(tbl)}
+                    assert c1 == c2, f"Column mismatch on {tbl}: alembic={sorted(c1-c2)} orm={sorted(c2-c1)}"
+                    pk1 = insp1.get_pk_constraint(tbl).get("constrained_columns") or []
+                    pk2 = insp2.get_pk_constraint(tbl).get("constrained_columns") or []
+                    assert pk1 == pk2, f"PK mismatch on {tbl}: alembic={pk1} orm={pk2}"
+            finally:
+                e2.dispose()
+    finally:
+        e1.dispose()
